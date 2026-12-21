@@ -14,4 +14,5 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-x64-msvc@16.4.4'
   - eslint-config-next@16.4.4
   - next@16.4.4
-  - '@jbpark/ui-kit@10.7.0'
+  - '@jbpark/ui-kit@10.7.0 || 11.0.0'
+  - '@jbpark/workbench@0.4.0'
