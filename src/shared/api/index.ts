@@ -6,13 +6,14 @@ export {
   getViewer,
   listDirectory,
   listRepositories,
-  readFileBytes,
+  readFile,
   refreshTokens,
   resolveCommit,
   revokeToken,
 } from './github';
 export type {
   GithubEntry,
+  GithubFile,
   GithubRepository,
   GithubTokens,
   GithubUser,

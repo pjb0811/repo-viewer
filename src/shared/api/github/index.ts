@@ -9,10 +9,10 @@ export {
   getRepository,
   listDirectory,
   listRepositories,
-  readFileBytes,
+  readFile,
   resolveCommit,
 } from './repos';
-export type { GithubEntry, GithubRepository } from './repos';
+export type { GithubEntry, GithubFile, GithubRepository } from './repos';
 export { GithubApiError } from './request';
 export { getViewer } from './user';
 export type { GithubUser } from './user';

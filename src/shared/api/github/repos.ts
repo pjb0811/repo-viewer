@@ -156,19 +156,61 @@ export const listDirectory = async (
     );
 };
 
-/** The raw bytes of a file at `sha`. */
-export const readFileBytes = async (
+export interface GithubFile {
+  size: number;
+  /** The file's content, or `undefined` when it is larger than `maxBytes`. */
+  bytes: Uint8Array | undefined;
+}
+
+interface ContentResponse {
+  type: string;
+  size: number;
+  encoding?: string;
+  content?: string;
+}
+
+/**
+ * A file at `sha`: its size, and its bytes unless it is larger than
+ * `maxBytes`.
+ *
+ * The object media type gives the size, with the content inlined as base64 only
+ * up to 1 MB, so a larger file is not downloaded just to find it too large
+ * (#13). Anything GitHub does not inline, such as a symlink, is read raw.
+ */
+export const readFile = async (
   accessToken: string,
   owner: string,
   repo: string,
   sha: string,
   path: string,
-) => {
+  maxBytes: number,
+): Promise<GithubFile> => {
+  const url = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodePath(path)}?ref=${sha}`;
   const response = await githubRequest(
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodePath(path)}?ref=${sha}`,
+    url,
+    accessToken,
+    'application/vnd.github.object+json',
+  );
+  const { type, size, encoding, content } =
+    (await response.json()) as ContentResponse;
+
+  if (type === 'file' && size > maxBytes) {
+    return { size, bytes: undefined };
+  }
+
+  if (type === 'file' && encoding === 'base64' && content !== undefined) {
+    return { size, bytes: new Uint8Array(Buffer.from(content, 'base64')) };
+  }
+
+  const raw = await githubRequest(
+    url,
     accessToken,
     'application/vnd.github.raw+json',
   );
+  const bytes = new Uint8Array(await raw.arrayBuffer());
 
-  return new Uint8Array(await response.arrayBuffer());
+  return {
+    size: bytes.length,
+    bytes: bytes.length > maxBytes ? undefined : bytes,
+  };
 };
