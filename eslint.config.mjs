@@ -49,6 +49,16 @@ const eslintConfig = defineConfig([
     },
   },
   eslintConfigPrettier,
+  // Mechanical rules of the shared coding-style skill, sections E and K. They
+  // come after eslint-config-prettier, which turns `curly` off.
+  {
+    files: ['src/**/*.{ts,tsx}'],
+    rules: {
+      curly: ['error', 'all'],
+      'no-nested-ternary': 'error',
+      'no-restricted-syntax': ['error', 'TSEnumDeclaration'],
+    },
+  },
 ]);
 
 export default eslintConfig;

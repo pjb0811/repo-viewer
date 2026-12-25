@@ -147,13 +147,13 @@ export const listDirectory = async (
       name: entry.name,
       kind: entry.type === 'dir' ? ('directory' as const) : ('file' as const),
     }))
-    .sort((a, b) =>
-      a.kind === b.kind
-        ? a.name.localeCompare(b.name)
-        : a.kind === 'directory'
-          ? -1
-          : 1,
-    );
+    .sort((a, b) => {
+      if (a.kind !== b.kind) {
+        return a.kind === 'directory' ? -1 : 1;
+      }
+
+      return a.name.localeCompare(b.name);
+    });
 };
 
 /** The raw bytes of a file at `sha`. */
