@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { encodePath, githubRequest } from './request';
+import { GithubApiError, encodePath, githubRequest } from './request';
 
 export interface GithubRepository {
   owner: string;
@@ -118,9 +118,17 @@ export const resolveCommit = async (
   return (await response.text()).trim();
 };
 
+interface TreeResponse {
+  tree: { path: string; type: string }[];
+  truncated: boolean;
+}
+
 /**
  * The entries of one directory at `sha`, directories first. Submodules are
  * left out because their contents live in another repository.
+ *
+ * Reads the Git Trees API, which lists every entry of a directory; the Contents
+ * API stops at 1,000 (#12). A `path` that names a file gives no entries.
  */
 export const listDirectory = async (
   accessToken: string,
@@ -129,23 +137,36 @@ export const listDirectory = async (
   sha: string,
   path: string,
 ): Promise<GithubEntry[]> => {
-  const response = await githubRequest(
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodePath(path)}?ref=${sha}`,
-    accessToken,
-  );
-  const body = (await response.json()) as
-    { type: string; name: string; path: string }[] | { type: string };
+  // `{commit}:{path}` names the directory's tree without walking its parents.
+  const treeSha = path ? `${sha}:${encodePath(path)}` : sha;
+  let body: TreeResponse;
 
-  if (!Array.isArray(body)) {
-    return [];
+  try {
+    const response = await githubRequest(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${treeSha}`,
+      accessToken,
+    );
+
+    body = (await response.json()) as TreeResponse;
+  } catch (reason) {
+    // GitHub answers 422 when the path names a file rather than a tree.
+    if (reason instanceof GithubApiError && reason.status === 422) {
+      return [];
+    }
+
+    throw reason;
   }
 
-  return body
-    .filter(entry => entry.type !== 'submodule')
+  if (body.truncated) {
+    console.warn(`GitHub truncated the tree of ${owner}/${repo}:${path}`);
+  }
+
+  return body.tree
+    .filter(entry => entry.type !== 'commit')
     .map(entry => ({
-      path: entry.path,
-      name: entry.name,
-      kind: entry.type === 'dir' ? ('directory' as const) : ('file' as const),
+      path: path ? `${path}/${entry.path}` : entry.path,
+      name: entry.path,
+      kind: entry.type === 'tree' ? ('directory' as const) : ('file' as const),
     }))
     .sort((a, b) =>
       a.kind === b.kind
