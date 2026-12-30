@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 
-import { readFileBytes } from '@/shared/api';
+import { type GithubFile, readFile } from '@/shared/api';
 
 import { IMMUTABLE_CACHE } from './get-tree';
 import {
@@ -16,9 +16,9 @@ const MAX_BYTES = 1024 * 1024;
 // Git's own check: a NUL byte in the first 8000 bytes means binary.
 const BINARY_SNIFF_BYTES = 8000;
 
-const describe = (bytes: Uint8Array) => {
-  if (bytes.length > MAX_BYTES) {
-    return `This file is ${(bytes.length / 1024 / 1024).toFixed(1)} MB, larger than the 1 MB the viewer shows.`;
+const describe = ({ size, bytes }: GithubFile) => {
+  if (!bytes) {
+    return `This file is ${(size / 1024 / 1024).toFixed(1)} MB, larger than the 1 MB the viewer shows.`;
   }
 
   if (bytes.subarray(0, BINARY_SNIFF_BYTES).includes(0)) {
@@ -41,9 +41,9 @@ export const getFileRoute = async (
   }
 
   return withGithub(async accessToken => {
-    const bytes = await readFileBytes(accessToken, owner, repo, sha, path);
+    const file = await readFile(accessToken, owner, repo, sha, path, MAX_BYTES);
 
-    return new Response(describe(bytes), {
+    return new Response(describe(file), {
       headers: {
         'Content-Type': 'text/plain; charset=utf-8',
         'Cache-Control': IMMUTABLE_CACHE,

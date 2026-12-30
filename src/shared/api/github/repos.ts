@@ -1,6 +1,6 @@
 import 'server-only';
 
-import { encodePath, githubRequest } from './request';
+import { GithubApiError, encodePath, githubRequest } from './request';
 
 export interface GithubRepository {
   owner: string;
@@ -118,9 +118,17 @@ export const resolveCommit = async (
   return (await response.text()).trim();
 };
 
+interface TreeResponse {
+  tree: { path: string; type: string }[];
+  truncated: boolean;
+}
+
 /**
  * The entries of one directory at `sha`, directories first. Submodules are
  * left out because their contents live in another repository.
+ *
+ * Reads the Git Trees API, which lists every entry of a directory; the Contents
+ * API stops at 1,000 (#12). A `path` that names a file gives no entries.
  */
 export const listDirectory = async (
   accessToken: string,
@@ -129,46 +137,101 @@ export const listDirectory = async (
   sha: string,
   path: string,
 ): Promise<GithubEntry[]> => {
-  const response = await githubRequest(
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodePath(path)}?ref=${sha}`,
-    accessToken,
-  );
-  const body = (await response.json()) as
-    { type: string; name: string; path: string }[] | { type: string };
+  // `{commit}:{path}` names the directory's tree without walking its parents.
+  const treeSha = path ? `${sha}:${encodePath(path)}` : sha;
+  let body: TreeResponse;
 
-  if (!Array.isArray(body)) {
-    return [];
+  try {
+    const response = await githubRequest(
+      `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/git/trees/${treeSha}`,
+      accessToken,
+    );
+
+    body = (await response.json()) as TreeResponse;
+  } catch (reason) {
+    // GitHub answers 422 when the path names a file rather than a tree.
+    if (reason instanceof GithubApiError && reason.status === 422) {
+      return [];
+    }
+
+    throw reason;
   }
 
-  return body
-    .filter(entry => entry.type !== 'submodule')
+  if (body.truncated) {
+    console.warn(`GitHub truncated the tree of ${owner}/${repo}:${path}`);
+  }
+
+  return body.tree
+    .filter(entry => entry.type !== 'commit')
     .map(entry => ({
-      path: entry.path,
-      name: entry.name,
-      kind: entry.type === 'dir' ? ('directory' as const) : ('file' as const),
+      path: path ? `${path}/${entry.path}` : entry.path,
+      name: entry.path,
+      kind: entry.type === 'tree' ? ('directory' as const) : ('file' as const),
     }))
-    .sort((a, b) =>
-      a.kind === b.kind
-        ? a.name.localeCompare(b.name)
-        : a.kind === 'directory'
-          ? -1
-          : 1,
-    );
+    .sort((a, b) => {
+      if (a.kind !== b.kind) {
+        return a.kind === 'directory' ? -1 : 1;
+      }
+
+      return a.name.localeCompare(b.name);
+    });
 };
 
-/** The raw bytes of a file at `sha`. */
-export const readFileBytes = async (
+export interface GithubFile {
+  size: number;
+  /** The file's content, or `undefined` when it is larger than `maxBytes`. */
+  bytes: Uint8Array | undefined;
+}
+
+interface ContentResponse {
+  type: string;
+  size: number;
+  encoding?: string;
+  content?: string;
+}
+
+/**
+ * A file at `sha`: its size, and its bytes unless it is larger than
+ * `maxBytes`.
+ *
+ * The object media type gives the size, with the content inlined as base64 only
+ * up to 1 MB, so a larger file is not downloaded just to find it too large
+ * (#13). Anything GitHub does not inline, such as a symlink, is read raw.
+ */
+export const readFile = async (
   accessToken: string,
   owner: string,
   repo: string,
   sha: string,
   path: string,
-) => {
+  maxBytes: number,
+): Promise<GithubFile> => {
+  const url = `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodePath(path)}?ref=${sha}`;
   const response = await githubRequest(
-    `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}/contents/${encodePath(path)}?ref=${sha}`,
+    url,
+    accessToken,
+    'application/vnd.github.object+json',
+  );
+  const { type, size, encoding, content } =
+    (await response.json()) as ContentResponse;
+
+  if (type === 'file' && size > maxBytes) {
+    return { size, bytes: undefined };
+  }
+
+  if (type === 'file' && encoding === 'base64' && content !== undefined) {
+    return { size, bytes: new Uint8Array(Buffer.from(content, 'base64')) };
+  }
+
+  const raw = await githubRequest(
+    url,
     accessToken,
     'application/vnd.github.raw+json',
   );
+  const bytes = new Uint8Array(await raw.arrayBuffer());
 
-  return new Uint8Array(await response.arrayBuffer());
+  return {
+    size: bytes.length,
+    bytes: bytes.length > maxBytes ? undefined : bytes,
+  };
 };
